@@ -171,3 +171,90 @@ weather_boot_long |>
 The bootstrap distribution of R-squared is roughly bell-shaped and concentrated near 0.942. Its 95% percentile bootstrap confidence interval is (0.9345, 0.9467). The bootstrap distribution of the ratio of the tmin coefficient to the prcp coefficient peaks near -170 and is left-skewed, with a longer tail toward more negative values. Its 95% percentile bootstrap confidence interval is (-274.7945, -125.4836).
 
 ## Problem 3
+
+```{r birthweight-data}
+birthweight_df =
+  read_csv("data/birthweight.csv") |>
+  mutate(
+    babysex = factor(babysex, levels = c(1, 2), labels = c("Male", "Female")),
+    frace = factor(
+      frace,
+      levels = c(1, 2, 3, 4, 8, 9),
+      labels = c("White", "Black", "Asian", "Puerto Rican", "Other", "Unknown")
+    ),
+    mrace = factor(
+      mrace,
+      levels = c(1, 2, 3, 4, 8),
+      labels = c("White", "Black", "Asian", "Puerto Rican", "Other")
+    ),
+    malform = factor(malform, levels = c(0, 1), labels = c("Absent", "Present"))
+  )
+
+sum(is.na(birthweight_df))
+```
+
+```{r birthweight-model}
+birthweight_fit =
+  lm(
+    bwt ~ bhead + blength + gaweeks + babysex + smoken,
+    data = birthweight_df
+  )
+
+birthweight_df |>
+  modelr::add_predictions(birthweight_fit) |>
+  modelr::add_residuals(birthweight_fit) |>
+  ggplot(aes(x = pred, y = resid)) +
+  geom_point(alpha = 0.3) +
+  labs(
+    title = "Residuals versus fitted birthweights",
+    x = "Fitted birthweight (grams)",
+    y = "Residual (grams)"
+  )
+```
+Residuals cluster around zero for most fitted values, but several observations with low fitted birthweights have large positive residuals, indicating that the model substantially underpredicted their birthweights.
+
+```{r birthweight-cv, fig.width = 8, fig.height = 4}
+set.seed(1)
+
+birthweight_cv =
+  birthweight_df |>
+  modelr::crossv_mc(n = 100, test = 0.2) |>
+  mutate(
+    train = map(train, as_tibble),
+    test = map(test, as_tibble)
+  ) |>
+  mutate(
+    proposed = map(
+      train,
+      \(df) lm(bwt ~ bhead + blength + gaweeks + babysex + smoken, data = df)
+    ),
+    length_age = map(train, \(df) lm(bwt ~ blength + gaweeks, data = df)),
+    interactions = map(train, \(df) lm(bwt ~ bhead * blength * babysex, data = df))
+  ) |>
+  mutate(
+    rmse_proposed = map2_dbl(proposed, test, modelr::rmse),
+    rmse_length_age = map2_dbl(length_age, test, modelr::rmse),
+    rmse_interactions = map2_dbl(interactions, test, modelr::rmse)
+  )
+
+birthweight_rmse =
+  birthweight_cv |>
+  select(
+    Proposed = rmse_proposed,
+    "Length + gestational age" = rmse_length_age,
+    "Three-way interaction" = rmse_interactions
+  ) |>
+  pivot_longer(everything(), names_to = "model", values_to = "rmse") |>
+  mutate(model = fct_inorder(model))
+
+birthweight_rmse |>
+  ggplot(aes(x = model, y = rmse)) +
+  geom_violin() +
+  labs(x = "Model", y = "Test-set RMSE (grams)")
+
+birthweight_rmse |>
+  group_by(model) |>
+  summarize(mean_rmse = mean(rmse)) |>
+  knitr::kable(digits = 1)
+```
+Across 100 train–test splits, the proposed model had the lowest mean test-set RMSE (285.5 g), followed by the three-way interaction model (288.6 g) and the model using birth length and gestational age (332.2 g). The proposed and interaction models had substantially overlapping RMSE distributions, so the proposed model’s advantage over the interaction model was small. The length-and-gestational-age model had noticeably higher prediction error.
