@@ -112,4 +112,62 @@ After adjusting for victim age and race, most cities had estimated odds ratios b
 
 ## Problem 2
 
+```{r weather-bootstrap}
+library(p8105.datasets)
+data("weather_df")
+
+set.seed(1)
+
+weather_boot_df =
+  weather_df |>
+  select(tmax, tmin, prcp) |>
+  drop_na() |>
+  modelr::bootstrap(n = 5000) |>
+  mutate(
+    results = map(strap, \(df) {
+      fit = lm(tmax ~ tmin + prcp, data = df)
+      coefs = broom::tidy(fit)
+
+      beta_1 = coefs |> filter(term == "tmin") |> pull(estimate)
+      beta_2 = coefs |> filter(term == "prcp") |> pull(estimate)
+
+      tibble(
+        r_squared = broom::glance(fit) |> pull(r.squared),
+        beta_ratio = beta_1 / beta_2
+      )
+    })
+  ) |>
+  select(results) |>
+  unnest(results)
+```
+
+```{r weather-bootstrap-results, fig.width = 8, fig.height = 4}
+weather_boot_long =
+  weather_boot_df |>
+  select(
+    "R-squared" = r_squared,
+    "Coefficient ratio (tmin / prcp)" = beta_ratio
+  ) |>
+  pivot_longer(
+    everything(),
+    names_to = "statistic",
+    values_to = "estimate"
+  )
+
+weather_boot_long |>
+  ggplot(aes(x = estimate)) +
+  geom_density() +
+  facet_wrap(~ statistic, scales = "free") +
+  labs(x = "Bootstrap estimate", y = "Density")
+
+weather_boot_long |>
+  group_by(statistic) |>
+  summarize(
+    CI_lower = quantile(estimate, 0.025),
+    CI_upper = quantile(estimate, 0.975)
+  ) |>
+  knitr::kable(digits = 4)
+```
+The bootstrap distribution of R-squared is roughly bell-shaped and concentrated near 0.942. Its 95% percentile bootstrap confidence interval is (0.9345, 0.9467). The bootstrap distribution of the ratio of the tmin coefficient to the prcp coefficient peaks near -170 and is left-skewed, with a longer tail toward more negative values. Its 95% percentile bootstrap confidence interval is (-274.7945, -125.4836).
+
 ## Problem 3
