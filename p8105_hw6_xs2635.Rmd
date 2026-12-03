@@ -1,0 +1,115 @@
+---
+title: "P8105 Homework 6"
+author: "Xiaobo Shen"
+output: github_document
+---
+
+## Problem 1
+
+```{r}
+library(tidyverse)
+
+homicide_raw = read_csv("data/homicide-data.csv")
+```
+```{r}
+homicide_df =
+  homicide_raw |>
+  mutate(
+    city_state = paste(city, state, sep = ", "),
+    resolved = as.numeric(disposition == "Closed by arrest")
+  ) |>
+  filter(
+    !city_state %in% c("Dallas, TX", "Phoenix, AZ", "Kansas City, MO", "Tulsa, AL"),
+    victim_race %in% c("White", "Black"),
+    victim_sex %in% c("Female", "Male"),
+    victim_age != "Unknown"
+  ) |>
+  mutate(
+    victim_age = as.numeric(victim_age),
+    victim_race = fct_relevel(victim_race, "White"),
+    victim_sex = fct_relevel(victim_sex, "Female")
+  ) |>
+  select(city_state, resolved, victim_age, victim_race, victim_sex)
+```
+
+```{r}
+baltimore_df =
+  homicide_df |>
+  filter(city_state == "Baltimore, MD")
+
+baltimore_fit =
+  glm(
+    resolved ~ victim_age + victim_sex + victim_race,
+    data = baltimore_df,
+    family = binomial()
+  )
+
+baltimore_fit |>
+  broom::tidy(conf.int = TRUE) |>
+  filter(term == "victim_sexMale") |>
+  mutate(
+    OR = exp(estimate),
+    CI_lower = exp(conf.low),
+    CI_upper = exp(conf.high)
+  ) |>
+  select(OR, CI_lower, CI_upper) |>
+  knitr::kable(digits = 3)
+```
+In Baltimore, the odds of solving a homicide involving a male victim were 0.426 times the odds for a female victim of the same age and race (95% CI: 0.324–0.558).
+
+```{r}
+city_or_df =
+  homicide_df |>
+  nest(data = -city_state) |>
+  mutate(
+    models = map(
+      data,
+      \(df) glm(
+        resolved ~ victim_age + victim_sex + victim_race,
+        data = df,
+        family = binomial()
+      )
+    ),
+    results = map(models, \(fit) broom::tidy(fit, conf.int = TRUE))
+  ) |>
+  select(-data, -models) |>
+  unnest(results) |>
+  filter(term == "victim_sexMale") |>
+  mutate(
+    OR = exp(estimate),
+    CI_lower = exp(conf.low),
+    CI_upper = exp(conf.high)
+  ) |>
+  select(city_state, OR, CI_lower, CI_upper)
+```
+
+```{r city-or-plot, fig.width = 8, fig.height = 11}
+city_plot_df =
+  city_or_df |>
+  arrange(OR) |>
+  mutate(city_state = fct_inorder(city_state))
+
+city_ci_df =
+  city_plot_df |>
+  pivot_longer(
+    cols = c(CI_lower, CI_upper),
+    names_to = "bound",
+    values_to = "CI"
+  )
+
+city_plot_df |>
+  ggplot(aes(x = OR, y = city_state)) +
+  geom_line(aes(x = 1, group = 1), color = "grey50", linetype = "dashed") +
+  geom_line(data = city_ci_df, aes(x = CI, group = city_state)) +
+  geom_point() +
+  labs(
+    title = "Adjusted odds of solving a homicide by city",
+    x = "Adjusted odds ratio (male vs. female victim)",
+    y = "City"
+  )
+```
+After adjusting for victim age and race, most cities had estimated odds ratios below 1, indicating lower estimated odds of solving homicides involving male victims than those involving female victims. The 95% confidence intervals for cities such as New York and Baltimore were entirely below 1. Albuquerque had the highest estimated odds ratio, but its confidence interval was wide and included 1.
+
+## Problem 2
+
+## Problem 3
